@@ -51,6 +51,8 @@ class PlannedCall:
     arguments: dict[str, Any]
     # The ID of the chat the call belongs to, or "none", for a tool whose schema asks for it.
     chat: Optional[str] = None
+    # The one connection id this call may run on (the execute call's top-level ``account``); None: chosen by name.
+    account: Optional[str] = None
 
 
 @dataclass
