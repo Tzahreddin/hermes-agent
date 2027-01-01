@@ -85,6 +85,7 @@ def run(case):
             d.js("window.__blockStream = arguments[0]", "nostream" in case)
             if "deaf" in case: d.js("HTMLMediaElement.prototype.canPlayType = t => /ogg/.test(t) ? '' : 'maybe'")
             time.sleep(2)
+            if d.ios: d.capture()
             d.click_js(BOX)
             if d.ios or browser.endswith(":mobile"):
                 d.js("document.activeElement.focus(); document.execCommand('insertText', false, 'When does the library open on Saturday?')")

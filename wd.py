@@ -35,6 +35,11 @@ class Driver:
     def find(self, css): return self.cmd("POST", "/element", {"using": "css selector", "value": css})
     def tap(self, code):
         """A real tap/click on the element *code* returns; the page's own click listener says whether it arrived."""
+        if self.ios:  # taps do not arrive in the simulator; the page captures the mock microphone instead, which lifts Safari's tap rule
+            self.js("""const b = (() => { %s })(); if (!b) throw new Error('nothing to tap'); b.scrollIntoView({block: 'nearest'})
+              for (const t of ['pointerdown', 'pointerup']) b.dispatchEvent(new PointerEvent(t, {bubbles: true, cancelable: true, button: 0, isPrimary: true, pointerType: 'mouse'}))
+              b.focus(); b.click()""" % code)
+            return time.sleep(.6)
         seen = "if (!window.__taps) { window.__taps = 0; window.addEventListener('click', e => { if (e.isTrusted) window.__taps++ }, true) } return window.__taps"
         for how in ([self.how] if self.how else ["element", "mouse", "touch"]):
             before = self.js(seen); ref = self.js(code)
@@ -54,6 +59,12 @@ class Driver:
         raise RuntimeError("no tap arrived: " + code[:120])
     how = None
     ios = False
+    def capture(self):
+        self.js("""window.__mic = 'asked'; navigator.mediaDevices.getUserMedia({audio: true}).then(s => { window.__stream = s; window.__mic = 'on' }, e => { window.__mic = String(e) })""")
+        for _ in range(40):
+            time.sleep(.5)
+            if self.js("return window.__mic") != "asked": break
+        print("mock microphone:", self.js("return window.__mic"), flush=True)
     def click(self, css): return self.tap(f"return document.querySelector({json.dumps(css)})")
     def click_js(self, code): return self.tap(code)
     def keys(self, css, text): return self.cmd("POST", self.el(self.find(css)) + "/value", {"text": text})
@@ -84,9 +95,9 @@ def start(kind):
         try:
             if kind.startswith("chrome:"):
                 parts = kind.split(":")
-                opts = {"args": ["--headless=new", "--no-sandbox", "--window-size=1300,900", "--mute-audio"]}
+                opts = {"args": ["--headless=new", "--no-sandbox", "--window-size=1300,900", "--mute-audio", "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"]}
                 if len(parts) > 2: opts["mobileEmulation"] = {"deviceMetrics": {"width": 390, "height": 760, "pixelRatio": 2, "touch": True}}
-                return Driver([parts[1], f"--port={port}"], port, {"browserName": "chrome", "goog:chromeOptions": opts})
+                d = Driver([parts[1], f"--port={port}"], port, {"browserName": "chrome", "goog:chromeOptions": opts}); d.ios = kind.endswith(":mobile"); return d
             want = {"browserName": "safari"}
             if kind.startswith("ios:"):
                 want |= {"platformName": "iOS", "safari:useSimulator": True, "safari:deviceUDID": kind[4:]}

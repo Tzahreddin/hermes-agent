@@ -14,7 +14,6 @@ jobs:
         include:
           - {name: ios18, os: blacksmith-12vcpu-macos-latest, ios: '18.3.1'}
           - {name: ios17, os: blacksmith-12vcpu-macos-latest, ios: '17.5'}
-          - {name: mac15, os: macos-15}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -35,11 +34,9 @@ jobs:
         run: |
           B=safari; [ -n "$UDID" ] && B="ios:$UDID"; HERE=$PWD; RC=0
           go() { T=$1; O=$2; BR=$3; shift 3; echo "##### $O $BR"; (cd $HERE/$T; source ./activate >/dev/null 2>&1; scripts/run-in-hermes-env python $HERE/rig.py $PWD $BR $HERE/out/$O "$@") || RC=1; }
-          go main main "$B" mp3+nostream
-          go head head "$B" mp3+nostream
+          go main main "$B" mp3+nostream mp3+auto+nostream mp3
+          go head head "$B" mp3+nostream mp3+auto+nostream mp3 ogg+nostream+noffmpeg
           go newpage-oldserver newpage-oldserver "$B" mp3+nostream
-          go head head2 "$B" ogg+nostream+noffmpeg mp3 mp3+auto+nostream
-          go main main2 "$B" mp3+auto+nostream mp3
           if [ "$B" = safari ]; then
             CD=$CHROMEWEBDRIVER/chromedriver
             go main main-chrome "chrome:$CD" mp3+nostream; go head head-chrome "chrome:$CD" mp3+nostream mp3

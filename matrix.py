@@ -6,7 +6,8 @@ threading.Thread(target=srv.serve_forever, daemon=True).start()
 s = start(f"ios:{sys.argv[1]}" if len(sys.argv) > 1 else "safari")
 try:
     s.open("http://127.0.0.1:8123/matrix.html")
-    s.click("#go") if True else None
+    if s.ios: s.capture()
+    s.click("#go")
     try: s.wait("return window.R && window.R.done", 60)
     except TimeoutError: print("NOT DONE")
     r = s.js("return window.R")
