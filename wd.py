@@ -2,7 +2,7 @@
 import json, subprocess, time, urllib.request, urllib.error
 
 class Safari:
-    def __init__(self, port=4455):
+    def __init__(self, port=4455, **want):
         self.proc = subprocess.Popen(["/usr/bin/safaridriver", "-p", str(port)])
         self.base = f"http://127.0.0.1:{port}"
         for _ in range(60):
@@ -10,7 +10,7 @@ class Safari:
                 self.raw("GET", "/status"); break
             except OSError:
                 time.sleep(.5)
-        r = self.raw("POST", "/session", {"capabilities": {"alwaysMatch": {"browserName": "safari"}}})
+        r = self.raw("POST", "/session", {"capabilities": {"alwaysMatch": {"browserName": "safari", **want}}})
         self.caps, self.s = r["capabilities"], "/session/" + r["sessionId"]
         self.cmd("POST", "/timeouts", {"script": 120000, "pageLoad": 120000})
 

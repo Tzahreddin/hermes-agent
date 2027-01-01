@@ -5,15 +5,16 @@ on:
 permissions:
   contents: read
 jobs:
-  matrix:
+  ios:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, macos-15, macos-26]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+        ios: ['17.5', '18.3.1', '18.5']
+    runs-on: macos-15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - run: bash setup.sh
       - run: bash clips.sh
-      - run: python3 matrix.py
+      - run: bash sim.sh ${{ matrix.ios }}
+      - run: python3 matrix.py "$UDID"
