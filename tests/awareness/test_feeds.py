@@ -40,6 +40,19 @@ def test_bulk_mail_is_kept_only_in_a_thread_the_user_wrote_in(wrote, kept):
     assert _kept(feeds.gmail(_reader(lambda tool, _: answers[tool]), "1", 0.0)) == kept
 
 
+@pytest.mark.parametrize("subject, text, kept", [
+    ("482917 is your sign-in code", "This code expires in 10 minutes.", False),
+    ("Your verification code", "G-731904. Don't share it with anyone.", False),
+    ("Door", "The security code is 4821, it expires in a week. I'm outside! " + "See you. " * 80, True),
+    ("Door", "I'm outside, the security code is 4821", True),
+    ("New sign-in to your account", "Lagos, 2026. If you did not request this, secure your account.", True),
+    ("Was this you?", "A security code was used to pay $2,480.00. If you didn't ask for it, call us.", True),
+])
+def test_only_a_sign_in_code_is_dropped_before_the_sorting(subject, text, kept):
+    item = feeds._mail(_reader(lambda *_: {}), "m", {"labelIds": ["INBOX"], "subject": subject, "messageText": text})
+    assert (item.skip, item.summary) == ("sign-in code", {}) if not kept else not item.skip
+
+
 def test_an_expired_gmail_cursor_restarts_from_the_last_good_check():
     def answer(tool, args):
         if tool == "GMAIL_LIST_HISTORY":
