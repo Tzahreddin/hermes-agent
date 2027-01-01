@@ -1,0 +1,182 @@
+diff --git a/apps/desktop/src/api/system.ts b/apps/desktop/src/api/system.ts
+index c0ef3a2aac951..36452e4dbed2a 100644
+--- a/apps/desktop/src/api/system.ts
++++ b/apps/desktop/src/api/system.ts
+@@ -357,6 +357,14 @@ export function transcribeAudio(
+     : hermesApi<AudioTranscriptionResponse>({ ...profileScoped(), ...request })
+ }
+ 
++/** Safari on iOS before 18.4 and macOS before 15.4 plays MP3 but not Ogg: the server then converts.
++ *  Asked of the browser itself. Nothing is sent where Ogg plays, as on Desktop and in Chrome. */
++function oggSupport(): { plays_ogg?: false } {
++  const audio = typeof Audio === 'undefined' ? null : new Audio()
++
++  return audio?.canPlayType('audio/mpeg') && !audio.canPlayType('audio/ogg; codecs="opus"') ? { plays_ogg: false } : {}
++}
++
+ // `owner` = the speaking session's (connection, profile) — a Bot's own TTS
+ // voice on its own gateway; omitted halves → the active scope.
+ export function speakText(text: string, owner?: OwnerScope): Promise<AudioSpeakResponse> {
+@@ -364,7 +372,7 @@ export function speakText(text: string, owner?: OwnerScope): Promise<AudioSpeakR
+     ...ownerScoped(owner),
+     path: '/api/audio/speak',
+     method: 'POST',
+-    body: { text },
++    body: { text, ...oggSupport() },
+     // TTS blocks until provider synthesis, file read, and base64 encoding
+     // finish. Remote providers and large messages regularly exceed the
+     // default 15s Electron backend timeout.
+diff --git a/apps/desktop/src/hermes.test.ts b/apps/desktop/src/hermes.test.ts
+index 919ef406baf80..82e32ff28ab9e 100644
+--- a/apps/desktop/src/hermes.test.ts
++++ b/apps/desktop/src/hermes.test.ts
+@@ -704,6 +704,21 @@ describe('Hermes REST helpers', () => {
+     })
+   })
+ 
++  // Safari before iOS 18.4 and macOS 15.4 decodes MP3 but not Ogg (#181559).
++  it.each([
++    ['plays Ogg', 'probably', { text: 'Hi' }],
++    ['cannot play Ogg', '', { plays_ogg: false, text: 'Hi' }]
++  ] as const)('a browser that %s asks for a spoken reply it can play', async (_name, ogg, body) => {
++    const canPlayType = vi
++      .spyOn(HTMLMediaElement.prototype, 'canPlayType')
++      .mockImplementation(type => (type.startsWith('audio/ogg') ? ogg : 'maybe'))
++
++    await speakText('Hi')
++    canPlayType.mockRestore()
++
++    expect(api).toHaveBeenCalledWith(expect.objectContaining({ body, path: '/api/audio/speak' }))
++  })
++
+   it('bounds blocking transcription timeouts by payload length', () => {
+     expect(audioTranscribeRequestTimeoutMs('data:audio/webm;base64,AA==')).toBe(AUDIO_TRANSCRIBE_MIN_REQUEST_TIMEOUT_MS)
+     expect(audioTranscribeRequestTimeoutMs('x'.repeat(750_000))).toBeGreaterThan(
+diff --git a/hermes_cli/web_models.py b/hermes_cli/web_models.py
+index 4122c832d8ba5..fae64368e20bf 100644
+--- a/hermes_cli/web_models.py
++++ b/hermes_cli/web_models.py
+@@ -292,6 +292,8 @@ class DebugShareRequest(BaseModel):
+ 
+ class TTSSpeakRequest(BaseModel):
+     text: str
++    # A browser that cannot decode Ogg (Safari on iOS before 18.4 and macOS before 15.4) says so and gets MP3.
++    plays_ogg: bool = True
+ 
+ class VoiceLiveSessionRequest(BaseModel):
+     """POST /api/audio/voice-live/session: open a session on one live voice engine.
+diff --git a/hermes_cli/web_routers/audio.py b/hermes_cli/web_routers/audio.py
+index e6078541442b5..008e341f270aa 100644
+--- a/hermes_cli/web_routers/audio.py
++++ b/hermes_cli/web_routers/audio.py
+@@ -10,6 +10,7 @@ import binascii
+ import contextlib
+ import logging
+ import queue
++import subprocess
+ import sys
+ import tempfile
+ import threading
+@@ -63,6 +64,33 @@ _SPEAK_MIME_BY_EXT = {
+ }
+ 
+ 
++# Said when a browser cannot play the reply and nothing here can convert it.
++_OGG_NOT_CONVERTED = ("This browser cannot play Ogg audio, which your voice provider writes. Install ffmpeg on the "
++                      "computer running Hermes, or set the provider's output to MP3.")
++
++
++def _ogg_to_mp3(path: str) -> str:
++    """Re-encode the Ogg file at *path* to MP3 and drop the original; HTTP 422 when that is not possible."""
++    import shutil
++
++    from speech.synthesis.delivery import _ffmpeg_run
++
++    mp3_path = os.path.splitext(path)[0] + ".mp3"
++    try:
++        ffmpeg = shutil.which("ffmpeg")
++        if ffmpeg:
++            result = _ffmpeg_run(ffmpeg, ["-y", "-loglevel", "error", "-i", path, mp3_path], timeout=120)
++            if result.returncode == 0 and os.path.getsize(mp3_path) > 0:
++                return mp3_path
++            _log.warning("TTS Ogg to MP3 failed: %s", (result.stderr or b"").decode("utf-8", "replace")[:200])
++    except (OSError, subprocess.SubprocessError) as exc:
++        _log.warning("TTS Ogg to MP3 failed: %s", exc)
++    finally:
++        _unlink_quietly(path)
++    _unlink_quietly(mp3_path)
++    raise HTTPException(status_code=422, detail=_OGG_NOT_CONVERTED)
++
++
+ def _unlink_quietly(path: str) -> None:
+     try:
+         os.unlink(path)
+@@ -418,6 +446,9 @@ async def speak_text(payload: TTSSpeakRequest, profile: Optional[str] = None):
+     if not file_path or not os.path.isfile(file_path):
+         raise HTTPException(status_code=500, detail="Audio file missing")
+ 
++    if not payload.plays_ogg and file_path.lower().endswith((".ogg", ".opus")):
++        file_path = await asyncio.to_thread(_ogg_to_mp3, file_path)
++
+     mime_type = _SPEAK_MIME_BY_EXT.get(os.path.splitext(file_path)[1].lower(), "audio/mpeg")
+ 
+     def _read_and_unlink() -> bytes:
+diff --git a/tests/hermes_cli/test_audio_speak_format.py b/tests/hermes_cli/test_audio_speak_format.py
+new file mode 100644
+index 0000000000000..0b6a337cff26c
+--- /dev/null
++++ b/tests/hermes_cli/test_audio_speak_format.py
+@@ -0,0 +1,53 @@
++"""POST /api/audio/speak hands a browser without an Ogg decoder something it can play (#181559)."""
++
++import base64
++import shutil
++import sys
++
++import pytest
++from fastapi import HTTPException
++
++from hermes_cli.web_models import TTSSpeakRequest
++from hermes_cli.web_routers.audio import speak_text
++from speech.audio_container import sniff_container
++
++OGG_STUB = b"OggS" + bytes(24) + b"\x01\x13OpusHead" + bytes(64)
++
++
++def _stand_in_voice(tmp_path, monkeypatch, output_format, script):
++    """A command TTS provider that asks for voice bubbles, as a self-hosted one does."""
++    home = tmp_path / ".hermes"
++    home.mkdir()
++    writer = tmp_path / "voice.py"
++    writer.write_text(script, encoding="utf-8")
++    (home / "config.yaml").write_text(
++        "tts:\n  provider: standin\n  providers:\n    standin:\n      type: command\n"
++        f"      command: '\"{sys.executable}\" \"{writer}\" {{output_path}}'\n"
++        f"      output_format: {output_format}\n      voice_compatible: true\n", encoding="utf-8")
++    monkeypatch.setenv("HERMES_HOME", str(home))
++
++
++@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
++@pytest.mark.asyncio
++async def test_a_browser_without_ogg_gets_mp3_and_every_other_client_keeps_ogg(tmp_path, monkeypatch):
++    _stand_in_voice(tmp_path, monkeypatch, "wav", (
++        "import sys, wave\nw = wave.open(sys.argv[1], 'wb')\nw.setparams((1, 2, 24000, 0, 'NONE', ''))\n"
++        "w.writeframes(bytes(range(256)) * 90)\nw.close()\n"))
++
++    for body, mime, container in (({"text": "Hello."}, "audio/ogg", "ogg"),
++                                  ({"text": "Hello.", "plays_ogg": False}, "audio/mpeg", "mp3")):
++        reply = await speak_text(TTSSpeakRequest(**body))
++        assert reply["mime_type"] == mime
++        assert sniff_container(base64.b64decode(reply["data_url"].split(",", 1)[1])[:12]) == container
++
++
++@pytest.mark.asyncio
++async def test_ogg_that_cannot_be_converted_is_refused_with_the_reason(tmp_path, monkeypatch):
++    _stand_in_voice(tmp_path, monkeypatch, "ogg", f"import sys\nopen(sys.argv[1], 'wb').write({OGG_STUB!r})\n")
++    monkeypatch.setattr(shutil, "which", lambda *_a, **_k: None)
++
++    with pytest.raises(HTTPException) as refused:
++        await speak_text(TTSSpeakRequest(text="Hello.", plays_ogg=False))
++
++    assert refused.value.status_code == 422
++    assert "ffmpeg" in refused.value.detail

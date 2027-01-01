@@ -7,58 +7,51 @@ permissions:
 env:
   BASE: df65e0814ef1918ebbf1807978da24238d1bdc9f
 jobs:
-  ios:
-    strategy:
-      fail-fast: false
-      matrix:
-        ios: ['17.5', '18.3.1']
-    runs-on: macos-15
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - run: bash setup.sh
-      - run: bash clips.sh
-      - run: bash sim.sh ${{ matrix.ios }}
-      - run: python3 matrix.py "$UDID"
-      - run: xcrun simctl io "$UDID" screenshot sim.png
-        if: always()
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: ios-${{ matrix.ios }}
-          path: |
-            out
-            sim.png
   app:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {name: mac15, os: macos-15, browser: safari, cases: 'mp3 mp3+nostream mp3+auto+nostream'}
-          - {name: ios18, os: macos-15, browser: ios, ios: '18.3.1', cases: 'mp3 mp3+nostream'}
+          - {name: mac15, os: macos-15, browser: safari}
+          - {name: ios18, os: macos-15, browser: ios, ios: '18.3.1'}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.BASE }}
-          path: tree
+          path: main
       - run: bash setup.sh
+      - name: build main and head
+        run: |
+          build() { (cd $1; source ./activate; pnpm --dir apps/desktop run build:webapp) > $1.log 2>&1 || { tail -40 $1.log; exit 1; }; }
+          build main
+          cp -R main head
+          (cd head && git apply ../head.patch && git status --short)
+          build head
+          # version skew: new page on the old server, old page on the new server
+          cp -R main newpage-oldserver; rm -rf newpage-oldserver/apps/desktop/dist-webapp; cp -R head/apps/desktop/dist-webapp newpage-oldserver/apps/desktop/
+          cp -R head oldpage-newserver; rm -rf oldpage-newserver/apps/desktop/dist-webapp; cp -R main/apps/desktop/dist-webapp oldpage-newserver/apps/desktop/
       - if: matrix.ios
         run: bash sim.sh ${{ matrix.ios }}
-      - name: build
-        run: |
-          cd tree
-          source ./activate
-          pnpm --dir apps/desktop run build:webapp > ../build.log 2>&1 || { tail -40 ../build.log; exit 1; }
       - name: rig
         run: |
-          B=${{ matrix.browser }}; [ "$B" = ios ] && B="ios:$UDID"
-          HERE=$PWD; cd tree; source ./activate
-          scripts/run-in-hermes-env python $HERE/rig.py $PWD $B $HERE/out ${{ matrix.cases }}
+          B=${{ matrix.browser }}; HERE=$PWD; RC=0
+          if [ "$B" = ios ]; then B="ios:$UDID"; bash clips.sh; (cd head; source ./activate; python3 ../matrix.py "$UDID") || true; fi
+          go() { T=$1; O=$2; BR=$3; shift 3; echo "##### $O $BR"; (cd $HERE/$T; source ./activate >/dev/null 2>&1; scripts/run-in-hermes-env python $HERE/rig.py $PWD $BR $HERE/out/$O "$@") || RC=1; }
+          go main main "$B" mp3+nostream mp3 mp3+auto+nostream
+          go head head "$B" mp3+nostream mp3 mp3+auto+nostream ogg+nostream+noffmpeg
+          go newpage-oldserver newpage-oldserver "$B" mp3+nostream
+          go oldpage-newserver oldpage-newserver "$B" mp3+nostream
+          if [ "${{ matrix.browser }}" = safari ]; then
+            CD=$(ls $CHROMEWEBDRIVER/chromedriver)
+            go main main-chrome "chrome:$CD" mp3+nostream mp3
+            go head head-chrome "chrome:$CD" mp3+nostream mp3
+          fi
+          exit $RC
       - if: always()
-        run: rm -rf out/*/home
+        run: find out -name home -type d -prune -exec rm -rf {} +
       - uses: actions/upload-artifact@v4
         if: always()
         with:

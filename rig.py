@@ -56,6 +56,9 @@ tts:
 
 COMPOSER = '[data-slot="composer-root"] [contenteditable="true"]'
 BOX = f"return [...document.querySelectorAll('{COMPOSER}')].find(e => e.getClientRects().length) || null"
+TOP = f"""const e = [...document.querySelectorAll('{COMPOSER}')].find(e => e.getClientRects().length); if (!e) return false
+ const r = e.getBoundingClientRect(); const t = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+ return Boolean(t && (e.contains(t) || t.contains(e)) && !document.body.innerText.includes('Welcome to Hermes'))"""
 READ = """
  const seen = b => b.getClientRects().length
  return [...document.querySelectorAll('button,[role=menuitem]')].find(b => seen(b) && /^(Read aloud)/.test(b.getAttribute('aria-label') || b.textContent.trim())) || null"""
@@ -69,12 +72,15 @@ def run(case):
         try:
             d.open(link)
             d.wait("return document.body.innerText.length > 200", 120, "app")
-            for _ in range(60):
-                if d.js(BOX): break
+            clear = 0
+            for _ in range(150):
+                clear = clear + 1 if d.js(TOP) else 0
+                if clear >= 4: break
                 if d.js("return document.body.innerText.includes('Welcome to Hermes')"): d.escape()
                 time.sleep(1)
             d.js((here / "hook.js").read_text())
             d.js("window.__blockStream = arguments[0]", "nostream" in case)
+            if "deaf" in case: d.js("HTMLMediaElement.prototype.canPlayType = t => /ogg/.test(t) ? '' : 'maybe'")
             time.sleep(2)
             d.click_js(BOX)
             d.cmd("POST", d.el(d.js(BOX)) + "/value", {"text": "When does the library open on Saturday?\ue007"})
@@ -121,7 +127,8 @@ def run(case):
             print("FAILED", case, repr(e)); raise
         finally:
             d.quit()
-            os.killpg(gw.pid, signal.SIGTERM)
+            try: os.killpg(gw.pid, signal.SIGTERM)
+            except PermissionError: gw.terminate()
             try: gw.wait(20)
             except subprocess.TimeoutExpired: os.killpg(gw.pid, signal.SIGKILL)
 
