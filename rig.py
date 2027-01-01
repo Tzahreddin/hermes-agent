@@ -3,8 +3,9 @@
 rig.py <hermes checkout> <browser> <out dir> <case> ...
 case: <tts format>[+nostream][+noffmpeg][+auto]   e.g. mp3+nostream
 """
-import json, os, re, shutil, signal, socket, subprocess, sys, time
+import functools, json, os, re, shutil, signal, socket, subprocess, sys, time
 from pathlib import Path
+print = functools.partial(print, flush=True)
 here = Path(__file__).resolve().parent
 tree, browser, out, cases = Path(sys.argv[1]).resolve(), sys.argv[2], Path(sys.argv[3]).resolve(), sys.argv[4:]
 sys.path.insert(0, str(tree))
@@ -68,14 +69,16 @@ def run(case):
     (out / case).mkdir()
     with FakeLLMServer(default_text=REPLY, aux=lambda _r: __import__("tests.fakes.fake_llm_provider", fromlist=["Text"]).Text("Library hours")) as llm:
         gw, link, home = boot(case, llm)
+        print("gateway up", time.strftime("%T"))
         d = start(browser)
         try:
             d.open(link)
             d.wait("return document.body.innerText.length > 200", 120, "app")
-            clear = 0
+            clear = there = 0
             for _ in range(150):
                 clear = clear + 1 if d.js(TOP) else 0
-                if clear >= 4: break
+                there += bool(d.js(BOX))
+                if clear >= 4 or there > 20: break
                 if d.js("return document.body.innerText.includes('Welcome to Hermes')"): d.escape()
                 time.sleep(1)
             d.js((here / "hook.js").read_text())
@@ -83,12 +86,13 @@ def run(case):
             if "deaf" in case: d.js("HTMLMediaElement.prototype.canPlayType = t => /ogg/.test(t) ? '' : 'maybe'")
             time.sleep(2)
             d.click_js(BOX)
-            d.cmd("POST", d.el(d.js(BOX)) + "/value", {"text": "When does the library open on Saturday?\ue007"})
-            try:
-                d.wait(f"return document.body.innerText.includes({json.dumps(REPLY)})", 25, "reply")
-            except TimeoutError:
-                d.js("[...document.querySelectorAll('button')].find(b => /^Send/.test(b.getAttribute('aria-label')||''))?.click()")
-                d.wait(f"return document.body.innerText.includes({json.dumps(REPLY)})", 60, "reply")
+            if d.ios or browser.endswith(":mobile"):
+                d.js("document.activeElement.focus(); document.execCommand('insertText', false, 'When does the library open on Saturday?')")
+                time.sleep(1)
+                d.tap("return [...document.querySelectorAll('button')].filter(b => b.getClientRects().length).find(b => /^send/i.test(b.getAttribute('aria-label') || '') ) || null")
+            else:
+                d.cmd("POST", d.el(d.js(BOX)) + "/value", {"text": "When does the library open on Saturday?\ue007"})
+            d.wait(f"return document.body.innerText.includes({json.dumps(REPLY)})", 60, "reply")
             time.sleep(3)
             if "auto" not in case:
                 more = d.js(MORE)
@@ -120,7 +124,7 @@ def run(case):
             r["streamPeak"] = max([p[1] for s in samples for p in s["peak"]] or [0])
             (out / case / "result.json").write_text(json.dumps(r, indent=1))
             show = {k: r[k] for k in ("case", "version", "can", "maxTime", "streamPeak", "alerts", "speak") } | {"decoded": r.get("decoded"), "errors": r["errors"][-3:]}
-            print("RESULT", json.dumps(show)); [print("  ", e) for e in r["events"]]
+            print("RESULT", time.strftime("%T"), json.dumps(show)); [print("  ", e) for e in r["events"]]
         except Exception as e:
             try: d.shot(str(out / case / "fail.png")); print("PAGE", d.js("return document.body.innerText")[:800])
             except Exception: pass

@@ -33,8 +33,29 @@ class Driver:
     def js(self, code, *args): return self.cmd("POST", "/execute/sync", {"script": code, "args": list(args)})
     def el(self, ref): return f"/element/{list(ref.values())[0]}"
     def find(self, css): return self.cmd("POST", "/element", {"using": "css selector", "value": css})
-    def click(self, css): return self.cmd("POST", self.el(self.find(css)) + "/click", {})
-    def click_js(self, code): return self.cmd("POST", self.el(self.js(code)) + "/click", {})
+    def tap(self, code):
+        """A real tap/click on the element *code* returns; the page's own click listener says whether it arrived."""
+        seen = "if (!window.__taps) { window.__taps = 0; window.addEventListener('click', e => { if (e.isTrusted) window.__taps++ }, true) } return window.__taps"
+        for how in ([self.how] if self.how else ["element", "mouse", "touch"]):
+            before = self.js(seen); ref = self.js(code)
+            if not ref: raise RuntimeError("nothing to tap: " + code[:120])
+            try:
+                if how == "element": self.cmd("POST", self.el(ref) + "/click", {})
+                else:
+                    r = self.js("const b = arguments[0]; b.scrollIntoView({block: 'nearest'}); const r = b.getBoundingClientRect(); return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)]", ref)
+                    self.cmd("POST", "/actions", {"actions": [{"type": "pointer", "id": "p" + how, "parameters": {"pointerType": how}, "actions": [
+                        {"type": "pointerMove", "duration": 200, "x": r[0], "y": r[1], "origin": "viewport"}, {"type": "pause", "duration": 200}, {"type": "pointerDown", "button": 0},
+                        {"type": "pause", "duration": 60}, {"type": "pointerUp", "button": 0}]}]})
+            except RuntimeError as e: print("tap", how, str(e)[:160], flush=True)
+            time.sleep(.6)
+            if self.js(seen) > before:
+                if self.ios and not self.how: print("taps arrive by", how, flush=True); self.how = how
+                return
+        raise RuntimeError("no tap arrived: " + code[:120])
+    how = None
+    ios = False
+    def click(self, css): return self.tap(f"return document.querySelector({json.dumps(css)})")
+    def click_js(self, code): return self.tap(code)
     def keys(self, css, text): return self.cmd("POST", self.el(self.find(css)) + "/value", {"text": text})
     def escape(self):
         self.cmd("POST", "/actions", {"actions": [{"type": "key", "id": "k", "actions": [{"type": "keyDown", "value": "\ue00c"}, {"type": "keyUp", "value": "\ue00c"}]}]})
@@ -64,12 +85,14 @@ def start(kind):
             if kind.startswith("chrome:"):
                 parts = kind.split(":")
                 opts = {"args": ["--headless=new", "--no-sandbox", "--window-size=1300,900", "--mute-audio"]}
-                if len(parts) > 2: opts["binary"] = parts[2]
+                if len(parts) > 2: opts["mobileEmulation"] = {"deviceMetrics": {"width": 390, "height": 760, "pixelRatio": 2, "touch": True}}
                 return Driver([parts[1], f"--port={port}"], port, {"browserName": "chrome", "goog:chromeOptions": opts})
             want = {"browserName": "safari"}
             if kind.startswith("ios:"):
                 want |= {"platformName": "iOS", "safari:useSimulator": True, "safari:deviceUDID": kind[4:]}
-            return Driver(["/usr/bin/safaridriver", "-p", str(port)], port, want)
+            d = Driver(["/usr/bin/safaridriver", "-p", str(port)], port, want)
+            d.ios = kind.startswith("ios:")
+            return d
         except (RuntimeError, OSError) as e:
             print("session:", str(e)[:300], flush=True); time.sleep(20)
     sys.exit("no browser session")
