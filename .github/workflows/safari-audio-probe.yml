@@ -4,17 +4,63 @@ on:
     branches: [tmp/safari-audio-probe]
 permissions:
   contents: read
+env:
+  BASE: df65e0814ef1918ebbf1807978da24238d1bdc9f
 jobs:
   ios:
     strategy:
       fail-fast: false
       matrix:
-        ios: ['17.5', '18.3.1', '18.5']
+        ios: ['17.5', '18.3.1']
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: bash setup.sh
       - run: bash clips.sh
       - run: bash sim.sh ${{ matrix.ios }}
       - run: python3 matrix.py "$UDID"
+      - run: xcrun simctl io "$UDID" screenshot sim.png
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-${{ matrix.ios }}
+          path: |
+            out
+            sim.png
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: mac15, os: macos-15, browser: safari, cases: 'mp3 mp3+nostream mp3+auto+nostream'}
+          - {name: ios18, os: macos-15, browser: ios, ios: '18.3.1', cases: 'mp3 mp3+nostream'}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASE }}
+          path: tree
+      - run: bash setup.sh
+      - if: matrix.ios
+        run: bash sim.sh ${{ matrix.ios }}
+      - name: build
+        run: |
+          cd tree
+          source ./activate
+          pnpm --dir apps/desktop run build:webapp > ../build.log 2>&1 || { tail -40 ../build.log; exit 1; }
+      - name: rig
+        run: |
+          B=${{ matrix.browser }}; [ "$B" = ios ] && B="ios:$UDID"
+          HERE=$PWD; cd tree; source ./activate
+          scripts/run-in-hermes-env python $HERE/rig.py $PWD $B $HERE/out ${{ matrix.cases }}
+      - if: always()
+        run: rm -rf out/*/home
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: app-${{ matrix.name }}
+          path: out
