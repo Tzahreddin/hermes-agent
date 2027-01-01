@@ -1,0 +1,30 @@
+<!doctype html><meta charset=utf-8><title>matrix</title><button id=go style="font-size:40px">go</button><pre id=out></pre>
+<script>
+const TYPES={ 'ogg-opus':'audio/ogg; codecs="opus"','ogg':'audio/ogg','ogg-vorbis':'audio/ogg; codecs="vorbis"',mp3:'audio/mpeg',m4a:'audio/mp4; codecs="mp4a.40.2"',wav:'audio/wav',flac:'audio/flac','webm-opus':'audio/webm; codecs="opus"'}
+const FILES={'ogg-opus':['t.ogg','audio/ogg'],'ogg-vorbis':['v.ogg','audio/ogg'],mp3:['t.mp3','audio/mpeg'],m4a:['t.m4a','audio/mp4'],wav:['t.wav','audio/wav'],flac:['t.flac','audio/flac'],'webm-opus':['t.webm','audio/webm']}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms))
+const R=window.R={ua:navigator.userAgent,can:{},play:{},decode:{},done:false}
+for(const k in TYPES)R.can[k]=new Audio().canPlayType(TYPES[k])
+document.getElementById('go').onclick=async()=>{
+ const ctx=new AudioContext();ctx.resume()
+ const el=new Audio();const an=ctx.createAnalyser();an.fftSize=2048
+ // The element is unlocked by this click, like the Webapp's shared one.
+ const src=ctx.createMediaElementSource(el);src.connect(an);an.connect(ctx.destination)
+ for(const k in FILES){
+  const buf=await (await fetch(FILES[k][0])).arrayBuffer()
+  const b64=btoa([...new Uint8Array(buf)].map(c=>String.fromCharCode(c)).join(''))
+  const r=R.play[k]={events:[]}
+  const on=e=>r.events.push(e.type+(e.type=='error'?':'+(el.error&&el.error.code)+':'+(el.error&&el.error.message):''))
+  const evs=['error','playing','ended','stalled','loadedmetadata'];evs.forEach(e=>el.addEventListener(e,on))
+  el.src=`data:${FILES[k][1]};base64,${b64}`
+  const t0=performance.now()
+  el.play().then(()=>{r.play='resolved';r.playMs=Math.round(performance.now()-t0)},e=>{r.play='rejected '+e.name+': '+e.message})
+  let peak=0;const d=new Float32Array(2048)
+  for(let i=0;i<30;i++){await sleep(50);an.getFloatTimeDomainData(d);for(const x of d)peak=Math.max(peak,Math.abs(x))}
+  r.currentTime=el.currentTime;r.duration=el.duration;r.peak=+peak.toFixed(3);r.play=r.play||'pending'
+  evs.forEach(e=>el.removeEventListener(e,on));el.pause()
+  try{const a=await ctx.decodeAudioData(buf.slice(0));let p=0;for(const x of a.getChannelData(0))p=Math.max(p,Math.abs(x));R.decode[k]={ok:true,duration:a.duration,peak:+p.toFixed(3)}}catch(e){R.decode[k]={ok:false,error:String(e)}}
+ }
+ R.ctx=ctx.state;R.ctxTime=ctx.currentTime;R.done=true
+}
+</script>

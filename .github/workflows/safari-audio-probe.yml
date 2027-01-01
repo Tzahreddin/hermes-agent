@@ -1,0 +1,19 @@
+name: temp safari audio probe
+on:
+  push:
+    branches: [tmp/safari-audio-probe]
+permissions:
+  contents: read
+jobs:
+  matrix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash setup.sh
+      - run: bash clips.sh
+      - run: python3 matrix.py
