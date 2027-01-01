@@ -5,6 +5,17 @@ const FILES={'ogg-opus':['t.ogg','audio/ogg'],'ogg-vorbis':['v.ogg','audio/ogg']
 const cap=(p,ms,w)=>Promise.race([p,new Promise((_,n)=>setTimeout(()=>n(new Error('timeout '+w)),ms))]);const sleep=ms=>new Promise(r=>setTimeout(r,ms))
 const R=window.R={ua:navigator.userAgent,can:{},play:{},decode:{},done:false}
 for(const k in TYPES)R.can[k]=new Audio().canPlayType(TYPES[k])
+// No WebDriver needed: what this browser says and decodes, and a play() without a tap, sent back to the server.
+if(location.hash==='#auto')(async()=>{
+ const o={ua:navigator.userAgent,can:R.can,decode:{},play:{}}
+ for(const k in FILES){
+  const buf=await (await fetch(FILES[k][0])).arrayBuffer(); const c=new OfflineAudioContext(1,8000,24000)
+  try{const a=await cap(c.decodeAudioData(buf.slice(0)),8000,'decode');let p=0;for(const x of a.getChannelData(0))p=Math.max(p,Math.abs(x));o.decode[k]={ok:true,peak:+p.toFixed(3)}}catch(e){o.decode[k]={ok:false,error:String(e)}}
+  const el=new Audio();const ev=[];for(const n of ['error','loadedmetadata','canplay'])el.addEventListener(n,()=>ev.push(n+(el.error?':'+el.error.code+' '+el.error.message:'')))
+  el.src='data:'+FILES[k][1]+';base64,'+btoa([...new Uint8Array(buf)].map(c=>String.fromCharCode(c)).join(''));el.load();await sleep(1500);o.play[k]=ev
+ }
+ await fetch('/report',{method:'POST',body:JSON.stringify(o)})
+})()
 document.getElementById('go').onclick=async()=>{
  R.stage='ctx';const ctx=new AudioContext();ctx.resume();await sleep(1000);R.ctx0=ctx.state
  const el=new Audio();const an=ctx.createAnalyser();an.fftSize=2048

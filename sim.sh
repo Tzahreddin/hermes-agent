@@ -22,3 +22,4 @@ done
 xcrun simctl boot $U
 xcrun simctl bootstatus $U -b | tail -3
 echo "UDID=$U" >> $GITHUB_ENV
+cd "$(dirname "$0")"; python3 auto.py $U

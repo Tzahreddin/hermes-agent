@@ -58,7 +58,7 @@ class Driver:
 
 def start(kind):
     """safari | ios:<udid> | chrome:<chromedriver>[:<binary>]"""
-    for attempt in range(4):
+    for attempt in range(6):
         port = 4455 + attempt
         try:
             if kind.startswith("chrome:"):
@@ -70,6 +70,6 @@ def start(kind):
             if kind.startswith("ios:"):
                 want |= {"platformName": "iOS", "safari:useSimulator": True, "safari:deviceUDID": kind[4:]}
             return Driver(["/usr/bin/safaridriver", "-p", str(port)], port, want)
-        except RuntimeError as e:
-            print("session:", e, flush=True); time.sleep(15)
+        except (RuntimeError, OSError) as e:
+            print("session:", str(e)[:300], flush=True); time.sleep(20)
     sys.exit("no browser session")
